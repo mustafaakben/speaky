@@ -1,0 +1,12 @@
+# Conda environment for Speaky (CLI + Desktop App)
+# Create:   conda env create -f environment.yml
+# Activate: conda activate speaky
+name: speaky
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python>=3.10,<3.14
+  - pip
+  - pip:
+      - -r app/requirements.txt

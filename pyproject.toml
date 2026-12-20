@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "speaky"
+version = "2.0.0"
+description = "A voice-notification skill and floating desktop app for AI coding agents"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Mustafa Akben" },
+]
+keywords = ["text-to-speech", "coding-agents", "notifications", "gemini", "claude-code", "codex"]
+dependencies = [
+    "google-genai>=0.3.0",
+]
+
+[project.optional-dependencies]
+app = [
+    "httpx>=0.27.0",
+    "numpy>=1.26.0",
+    "sounddevice>=0.4.6",
+    "soundfile>=0.12.1",
+    "pywebview>=5.0",
+    "quickmachotkey>=2023.12.29; sys_platform == 'darwin'",
+]
+
+[project.urls]
+Homepage = "https://github.com/mustafaakben/speaky"
+Repository = "https://github.com/mustafaakben/speaky"
+Changelog = "https://github.com/mustafaakben/speaky/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+py-modules = []

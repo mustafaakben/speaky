@@ -93,6 +93,12 @@ powershell -ExecutionPolicy Bypass -File app\install.ps1
 # Add your GEMINI_API_KEY to .env, then launch "Speaky" from your Start menu
 ```
 
+**Conda / `uv` / `pyproject.toml` (optional):**
+```bash
+conda env create -f environment.yml && conda activate speaky   # Conda
+# or: uv pip install -e ".[app]"                                # uv / pip
+```
+
 Get a free Gemini API key at <https://aistudio.google.com/apikey>. See [app/README.md](app/README.md) for all controls, hotkeys, and HTTP API endpoints.
 
 ---
