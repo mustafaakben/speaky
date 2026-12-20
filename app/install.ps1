@@ -16,22 +16,40 @@ $rootDir = Split-Path -Parent $appDir
 $venvDir = Join-Path $rootDir ".venv"
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 
-$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-if (-not $pythonCmd) {
-    $pythonCmd = Get-Command py -ErrorAction SilentlyContinue
+function Find-Python {
+    $candidates = @()
+    if ($env:SPEAKY_PYTHON) { $candidates += ,@($env:SPEAKY_PYTHON) }
+    $candidates += ,@("py", "-3")
+    $candidates += ,@("python")
+
+    foreach ($cand in $candidates) {
+        $exe = Get-Command $cand[0] -ErrorAction SilentlyContinue
+        if (-not $exe) { continue }
+        $args = @()
+        if ($cand.Length -gt 1) { $args += $cand[1..($cand.Length - 1)] }
+        try {
+            & $exe.Source @args -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                return ,@($exe.Source) + $args
+            }
+        } catch {
+            continue
+        }
+    }
+    return $null
 }
+
+$pythonCmd = Find-Python
 if (-not $pythonCmd) {
-    Write-Error "Python 3.10+ not found on PATH. Install Python first."
+    Write-Error "Python 3.10+ not found. Install Python 3.10+ (python.org or winget) or set SPEAKY_PYTHON and re-run."
     exit 1
 }
 
 if (-not (Test-Path $venvPython)) {
     Write-Host "Creating virtual environment at $venvDir..."
-    if ($pythonCmd.Name -eq "py.exe") {
-        & $pythonCmd.Source -3 -m venv $venvDir
-    } else {
-        & $pythonCmd.Source -m venv $venvDir
-    }
+    $exe = $pythonCmd[0]
+    $prefix = if ($pythonCmd.Length -gt 1) { $pythonCmd[1..($pythonCmd.Length - 1)] } else { @() }
+    & $exe @prefix -m venv $venvDir
 }
 
 Write-Host "Installing Speaky app dependencies..."

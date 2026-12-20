@@ -7,14 +7,34 @@ APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$APP_DIR/.." && pwd)"
 VENV_DIR="$ROOT_DIR/.venv"
 
-PYTHON="${SPEAKY_PYTHON:-$(command -v python3 || true)}"
+find_python() {
+    local candidates=()
+    [ -n "${SPEAKY_PYTHON:-}" ] && candidates+=("$SPEAKY_PYTHON")
+    candidates+=(
+        /opt/homebrew/bin/python3
+        /usr/local/bin/python3
+        python3.13 python3.12 python3.11 python3.10 python3
+    )
+    for cand in "${candidates[@]}"; do
+        local bin
+        bin="$(command -v "$cand" 2>/dev/null || true)"
+        if [ -n "$bin" ] && [ -x "$bin" ] && "$bin" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+            echo "$bin"
+            return 0
+        fi
+    done
+    return 1
+}
+
+PYTHON="$(find_python || true)"
 if [ -z "$PYTHON" ]; then
-    echo "Error: python3 not found. Install Python 3.10+ first." >&2
+    echo "Error: Python 3.10+ not found (macOS's built-in /usr/bin/python3 is often 3.9)." >&2
+    echo "Install Python 3.10+ (e.g. 'brew install python') or set SPEAKY_PYTHON and re-run." >&2
     exit 1
 fi
 
 if [ ! -d "$VENV_DIR" ]; then
-    echo "Creating virtual environment at $VENV_DIR..."
+    echo "Creating virtual environment at $VENV_DIR using $PYTHON..."
     "$PYTHON" -m venv "$VENV_DIR"
 fi
 

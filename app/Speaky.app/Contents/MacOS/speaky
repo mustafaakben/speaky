@@ -5,7 +5,9 @@
 
 APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 ROOT_DIR="$(cd "$APP_DIR/.." && pwd)"
-LOG_FILE="$HOME/Library/Logs/Speaky.log"
+LOG_DIR="$HOME/Library/Logs"
+mkdir -p "$LOG_DIR"
+LOG_FILE="$LOG_DIR/Speaky.log"
 
 if [ -n "${SPEAKY_PYTHON:-}" ] && [ -x "$SPEAKY_PYTHON" ]; then
     PYTHON="$SPEAKY_PYTHON"
