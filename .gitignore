@@ -1,25 +1,32 @@
 # Secrets
 .env
 
-# Python
+# Python & virtual environments
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 
-# Generated audio
+# Generated audio & spoken history
 *.wav
+*.mp3
 speaky-*.wav
+history/
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log
 
 # Backups
 *.bak
 .backups/
 .backup/
 
-# Memory Remember
+# Memory / agent workspace folders
 .memory/
 .convo/
 .remember/
-
-# Claude Codex Agents
 .claude/
 .codex/
 .agents/

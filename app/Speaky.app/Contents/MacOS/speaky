@@ -1,0 +1,24 @@
+#!/bin/bash
+# Speaky.app launcher (macOS)
+# Picks Python in order: $SPEAKY_PYTHON -> <repo>/.venv/bin/python -> python3 on PATH.
+# Output and errors are logged to ~/Library/Logs/Speaky.log.
+
+APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+ROOT_DIR="$(cd "$APP_DIR/.." && pwd)"
+LOG_FILE="$HOME/Library/Logs/Speaky.log"
+
+if [ -n "${SPEAKY_PYTHON:-}" ] && [ -x "$SPEAKY_PYTHON" ]; then
+    PYTHON="$SPEAKY_PYTHON"
+elif [ -x "$ROOT_DIR/.venv/bin/python" ]; then
+    PYTHON="$ROOT_DIR/.venv/bin/python"
+else
+    export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+    PYTHON="$(command -v python3 || command -v python || true)"
+fi
+
+if [ -z "$PYTHON" ] || [ ! -x "$PYTHON" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') Speaky could not find Python. Run ./app/install.sh first." >> "$LOG_FILE"
+    exit 1
+fi
+
+exec "$PYTHON" "$APP_DIR/orb.py" >> "$LOG_FILE" 2>&1

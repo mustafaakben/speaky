@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Speaky</title>
+<style>
+  :root {
+    --accent: #E8590C;
+    --ink: #18181B;
+    --muted: #6B6B73;
+    --orb: #1B1C1F;
+    --row: 22px;                 /* one line of text; the script uses the same number */
+    --width: 328px;              /* width of the text line; the script changes it on resize */
+  }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body {
+    font: 14px/var(--row) -apple-system, system-ui, sans-serif;
+    color: var(--ink);
+    -webkit-user-select: none;
+  }
+  button {
+    border: 0; padding: 0; flex: none; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* The whole widget sits in a bottom corner of its window, the orb in the corner.
+     The window is resized to fit this box, so the padding is room for shadows. */
+  #root {
+    position: fixed; right: 0; bottom: 0;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 16px;
+  }
+  /* The line, the stop button and the orb, in a row under the history. */
+  #bar { display: flex; align-items: flex-end; gap: 8px; }
+  /* On the left half of the screen the widget is mirrored: the line opens to the right. */
+  #root[data-side="left"] { right: auto; left: 0; align-items: flex-start; }
+  #root[data-side="left"] #bar { flex-direction: row-reverse; }
+
+  /* The text line: hide button, text, clear button, history button, counted from the far end to the orb. */
+  #line {
+    position: relative; box-sizing: border-box; width: var(--width); min-height: 52px;
+    display: grid; grid-template-columns: 36px 1fr auto 30px; align-items: end;
+    padding: 0 6px 0 4px; border-radius: 26px;
+    background: #FFFFFF; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  }
+  #hide { grid-area: 1 / 1; width: 36px; height: 44px; margin-bottom: 4px; background: transparent; color: #52525B; }
+  #text {
+    grid-area: 1 / 2;
+    height: var(--row); margin: 15px 0; padding: 0 6px 0 0; border: 0; outline: 0; resize: none;
+    background: transparent; color: var(--ink); font: inherit;
+    -webkit-user-select: text;
+    overflow-y: scroll;          /* always keeps room for the scrollbar, so text never re-wraps */
+  }
+  #text::placeholder { color: var(--muted); }
+  /* A thin scrollbar that stays visible whenever the text is longer than the box. */
+  #text::-webkit-scrollbar { width: 6px; }
+  #text::-webkit-scrollbar-thumb { border-radius: 3px; background: #C4C4CC; }
+  /* On Windows the mouse stays a text cursor over a scrollbar drawn that way. There
+     the system draws it, in the same grey, and the mouse is an arrow over it. It shows
+     only when the text is longer than the box; its room is kept, so text never re-wraps. */
+  .windows #text { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #C4C4CC transparent; }
+  /* The clear button exists only while there is text to clear and nothing is playing. */
+  #clear { grid-area: 1 / 3; width: 28px; height: 44px; margin: 0 0 4px 4px; background: transparent; color: var(--muted); }
+  #text:placeholder-shown ~ #clear,
+  #root:not([data-state="idle"]) #clear { display: none; }
+  #root[data-side="left"] #line  { grid-template-columns: 30px auto 1fr 36px; padding: 0 4px 0 6px; }
+  #root[data-side="left"] #hide  { grid-column: 4; transform: scaleX(-1); }
+  #root[data-side="left"] #text, #root[data-side="left"] #player, #root[data-side="left"] #error { grid-column: 3; }
+  #root[data-side="left"] #clear, #root[data-side="left"] #tune { grid-column: 2; margin: 0 4px 4px 0; }
+  #root[data-side="left"] #history-button { grid-column: 1; }
+  /* Playback controls. While something plays, a small button takes the clear button's
+     place; it swaps the text for back, position, forward and speed (.controls). */
+  #tune { display: none; grid-area: 1 / 3; width: 28px; height: 44px; margin: 0 0 4px 4px; background: transparent; color: var(--muted); }
+  #root:not([data-state="idle"]) #tune { display: flex; }
+  #root.controls #tune { color: var(--accent); }
+  #player { display: none; grid-area: 1 / 2; height: 52px; align-items: center; }
+  #root.controls #player { display: flex; animation: appear 0.16s ease; }
+  /* The hide button stays, so the line can be folded from the controls too. */
+  #root.controls #text,
+  #root.controls #pull-top, #root.controls #pull-corner { display: none; }
+  #player button { height: 44px; background: transparent; color: var(--ink); }
+  #back, #forward { width: 34px; }
+  #speed { width: 42px; font: 600 13px/1 -apple-system, system-ui, sans-serif; }
+  #track { position: relative; flex: 1; min-width: 0; height: 20px; }
+  /* Played, arrived, still to come. Inset by half a knob, so the colours meet under it. */
+  #track::before {
+    content: ""; position: absolute; left: 6px; right: 6px; top: 8px; height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) var(--played, 0%),
+      #A1A1AA var(--played, 0%) var(--loaded, 0%), #E4E4E7 var(--loaded, 0%));
+  }
+  #position {
+    -webkit-appearance: none; appearance: none;
+    position: absolute; inset: 0; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer;
+  }
+  #position::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); }
+  #position:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
+  @keyframes appear { from { opacity: 0; } }
+  #error {
+    grid-column: 2; padding-bottom: 10px; margin-top: -8px;
+    font-size: 12px; line-height: 16px; color: #B42318;
+  }
+  #error:empty { display: none; }
+  /* Resize handles: the top edge, the edge far from the orb, and the corner
+     between them. The other two edges stay attached to the orb. */
+  .pull { position: absolute; z-index: 1; }      /* above the hide button, whose edge they overlap */
+  #pull-top    { top: 0; left: 24px; right: 24px; height: 10px; cursor: ns-resize; }
+  #pull-side   { top: 24px; bottom: 0; left: 0; width: 10px; cursor: ew-resize; }
+  #pull-corner { top: 0; left: 0; width: 24px; height: 24px; cursor: nwse-resize; }
+  #root[data-side="left"] #pull-side   { left: auto; right: 0; }
+  #root[data-side="left"] #pull-corner { left: auto; right: 0; cursor: nesw-resize; }
+  #pull-top::before {
+    content: ""; position: absolute; left: 50%; top: 5px; width: 36px; height: 4px; margin-left: -18px;
+    border-radius: 2px; background: #D4D4D8; opacity: 0; transition: opacity 0.15s;
+  }
+  #line:hover #pull-top::before { opacity: 1; }
+
+  /* History: a button at the end of the line opens the list of messages above it. */
+  #history-button {
+    position: relative; grid-area: 1 / 4; width: 30px; height: 44px; margin-bottom: 4px;
+    background: transparent; color: var(--muted);
+  }
+  #root.history #history-button { color: var(--ink); }
+  /* A dot says that messages wait: on the button, and on the orb while the line is folded. */
+  #root.waiting #history-button::after, #root.waiting.folded #orb::after {
+    content: ""; position: absolute; border-radius: 50%; background: var(--accent);
+  }
+  #root.waiting #history-button::after { top: 10px; right: 3px; width: 7px; height: 7px; box-shadow: 0 0 0 2px #FFFFFF; }
+  #root.waiting.folded #orb::after { top: 3px; left: 3px; width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--orb); }
+  #root[data-side="left"].waiting.folded #orb::after { left: auto; right: 3px; }
+  #history {
+    display: none; box-sizing: border-box; width: calc(var(--width) + 60px);   /* as wide as the row under it */
+    max-height: 344px; overflow-y: auto; padding: 8px; border-radius: 22px;   /* six messages, then it scrolls */
+    background: #FFFFFF; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  }
+  #root.history:not(.folded):not(.tucking) #history { display: block; }
+  #history::-webkit-scrollbar { width: 6px; }
+  #history::-webkit-scrollbar-thumb { border-radius: 3px; background: #C4C4CC; }
+  .message {
+    justify-content: flex-start; gap: 10px; width: 100%; height: 48px; padding: 0 12px; border-radius: 14px;
+    background: transparent; color: var(--ink); font: inherit; text-align: left;
+  }
+  .message:hover, .message.playing { background: #F4F4F5; }
+  /* The mark: a grey dot for a played message, a ring for a waiting one, three bars for the one playing. */
+  .mark { flex: none; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; }
+  .mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #A1A1AA; }
+  .message.waiting .mark::before { box-sizing: border-box; width: 9px; height: 9px; border: 2px solid var(--accent); background: none; }
+  .message.playing .mark::before {
+    width: 10px; height: 10px; border-radius: 0;
+    background: linear-gradient(var(--accent), var(--accent)) 0 50% / 2px 5px no-repeat,
+                linear-gradient(var(--accent), var(--accent)) 4px 50% / 2px 10px no-repeat,
+                linear-gradient(var(--accent), var(--accent)) 8px 50% / 2px 5px no-repeat;
+  }
+  .words { flex: 1; min-width: 0; }
+  .said, .from { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .said { line-height: 20px; }
+  .from { font-size: 12px; line-height: 16px; color: var(--muted); }
+  .message.failed .from { color: #B42318; }
+  .next-label { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .next-label::after { content: ""; flex: 1; height: 1px; background: #E4E4E7; }
+  .nothing { padding: 13px 12px; color: var(--muted); }
+
+  /* Stop and the orb */
+  #stop {
+    display: none; width: 44px; height: 44px; margin-bottom: 4px; border-radius: 50%;
+    background: #FFFFFF; color: var(--ink); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  }
+  #orb {
+    position: relative; width: 52px; height: 52px; border-radius: 50%;
+    background: var(--orb); color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 4px 12px rgba(0, 0, 0, 0.3);
+  }
+  #ring { position: absolute; left: 0; top: 0; transform: rotate(-90deg); opacity: 0; }
+  #orb .icon { display: none; }
+
+  /* States: .folded hides the line; data-state follows the server. */
+  #root.folded #line, #root.folded #stop { display: none; }
+  /* The orb shows what a click does. Folded and idle, a click opens the line: the speaker. */
+  #root.folded[data-state="idle"] #orb .speaker,
+  #root:not(.folded)[data-state="idle"] #orb .play,
+  #root[data-state="paused"] #orb .play,
+  #root[data-state="loading"] #orb .pause,
+  #root[data-state="speaking"] #orb .pause { display: block; }
+
+  #root:not([data-state="idle"]) #ring { opacity: 1; }
+  /* While speaking, the line gives up the room the stop button needs (44 + 8 gap). */
+  #root:not([data-state="idle"]):not(.folded) #line { width: calc(var(--width) - 52px); }
+  #root:not([data-state="idle"]):not(.folded) #stop { display: flex; }
+  #root:not([data-state="idle"]) #text { color: var(--muted); }
+  #root[data-state="loading"] #ring { animation: spin 0.9s linear infinite; }
+  #root[data-state="loading"] #arc { stroke-dasharray: 36 145 !important; }
+  #root.failed #orb { color: #FF6B6B; }
+  @keyframes spin { to { transform: rotate(270deg); } }
+
+  /* Changing sides: the line shrinks into the orb (.tucking), leaves the layout
+     (.tucked) while the window swaps sides, then grows out again. */
+  #line, #stop { transform-origin: right center; transition: transform 0.16s ease, opacity 0.16s ease; }
+  #root[data-side="left"] #line, #root[data-side="left"] #stop { transform-origin: left center; }
+  #root.tucking #line, #root.tucking #stop { transform: scaleX(0.5); opacity: 0; }
+  #root.tucked #line, #root.tucked #stop { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    #line, #stop { transition: none; }
+    #root.controls #player { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div id="root" data-state="idle" data-side="right">
+  <div id="history" aria-label="Message history"></div>
+  <div id="bar">
+  <div id="line">
+    <div id="pull-top" class="pull" title="Drag to make the box taller or shorter. Double-click to fit the text again"></div>
+    <div id="pull-side" class="pull" title="Drag to make the box wider or narrower"></div>
+    <div id="pull-corner" class="pull" title="Drag to resize the box. Double-click to fit the text again"></div>
+    <button id="hide" aria-label="Hide">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>
+    </button>
+    <textarea id="text" rows="1" placeholder="Type something to say" aria-label="Text to speak"></textarea>
+    <button id="clear" aria-label="Clear text">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+    </button>
+    <div id="player">
+      <button id="back" aria-label="Back 5 seconds">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a8 8 0 1 1-8 8M15 2l-3 3 3 3"/><text x="12" y="16.3" text-anchor="middle" font-size="9" font-weight="600" fill="currentColor" stroke="none">5</text></svg>
+      </button>
+      <div id="track"><input id="position" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in seconds"></div>
+      <button id="forward" aria-label="Forward 5 seconds">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a8 8 0 1 0 8 8M9 2l3 3-3 3"/><text x="12" y="16.3" text-anchor="middle" font-size="9" font-weight="600" fill="currentColor" stroke="none">5</text></svg>
+      </button>
+      <button id="speed" aria-label="Change speed">1×</button>
+    </div>
+    <button id="tune" aria-label="Playback controls" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 5h6.2M12.3 5H14M2 11h1.7M7.8 11H14"/><circle cx="10.2" cy="5" r="1.9"/><circle cx="5.8" cy="11" r="1.9"/></svg>
+    </button>
+    <button id="history-button" aria-label="Message history" aria-expanded="false">
+      <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9M2.4 2.4v2.9h2.9"/><path d="M8 5.3V8l1.9 1.2"/></svg>
+    </button>
+    <div id="error" role="alert"></div>
+  </div>
+
+  <button id="stop" aria-label="Stop">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>
+  </button>
+
+  <!-- Click runs or pauses; drag moves the window (handled by pywebview). -->
+  <button id="orb" class="pywebview-drag-region" aria-label="Run, pause or show Speaky">
+    <svg id="ring" width="52" height="52" viewBox="0 0 52 52" fill="none" aria-hidden="true">
+      <circle cx="26" cy="26" r="23" stroke="#3F3F46" stroke-width="3"/>
+      <circle id="arc" cx="26" cy="26" r="23" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <svg class="icon play" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3.5v9l7-4.5z"/></svg>
+    <svg class="icon pause" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
+    <svg class="icon speaker" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.5h2l3-2.5v8l-3-2.5h-2z"/><path d="M10.5 6a3 3 0 010 4M12.5 4.2a5.5 5.5 0 010 7.6"/></svg>
+  </button>
+  </div>
+</div>
+
+<script>
+const ROW = 22;          // px per text line; matches --row
+const AUTO_ROWS = 6;     // the box grows by itself up to this many lines
+const DRAG_ROWS = 20;    // dragging can set it from one line up to this many
+const MIN_WIDTH = 280;   // px; dragging keeps the line between these two widths
+const MAX_WIDTH = 800;
+const RING = 2 * Math.PI * 23;
+const FLIP_MS = 160;     // time for the line to shrink into the orb; matches the stylesheet
+const WARM_EVERY_MS = 60000;   // at most this often, typing asks the server to get ready
+const SKIP = 5;          // seconds; the back and forward icons show this number
+const SPEEDS = [1, 1.25, 1.5, 2, 0.75];   // the speed button steps through these
+
+if (navigator.userAgent.includes('Windows')) document.documentElement.classList.add('windows');
+
+const root = document.getElementById('root');
+const text = document.getElementById('text');
+const arc = document.getElementById('arc');
+const errorBox = document.getElementById('error');
+const orb = document.getElementById('orb');
+const track = document.getElementById('track');
+const position = document.getElementById('position');
+const speedButton = document.getElementById('speed');
+const tune = document.getElementById('tune');
+const historyBox = document.getElementById('history');
+const historyButton = document.getElementById('history-button');
+
+let state = 'idle';      // idle | loading | speaking | paused, as the server reports it
+let setRows = 0;         // lines set by dragging the top edge or the corner; 0: as many as the text needs
+let width = 328;         // px, set by dragging the side edge or the corner; matches --width
+let side = 'right';      // the half of the screen the orb is in; the line opens toward the middle
+let flipping = false;
+let audio = {position: 0, loaded: 0, duration: 0, speed: 1};   // seconds, from the server
+let requests = 0;
+let timer;
+let historyVersion = -1;   // the server's number for the list of messages that is shown
+
+// ---- Talking to the server ------------------------------------------------
+async function call(path, body) {
+  const options = body && {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  };
+  try {
+    return await (await fetch(path, options)).json();
+  } catch (error) {
+    return {error: 'The Speaky server is not answering.'};
+  }
+}
+
+// One path for actions and for polling: send, show the answer, check again later.
+async function request(path, body) {
+  const mine = ++requests;
+  const status = await call(path, body);
+  if (mine !== requests) return;             // a newer request replaced this one
+  render(status);
+  clearTimeout(timer);
+  timer = setTimeout(() => request('/status'), state === 'idle' ? 1000 : 100);
+}
+
+function render(status) {
+  const changed = (status.state || 'idle') !== state;
+  state = status.state || 'idle';
+  root.dataset.state = state;
+  root.classList.toggle('failed', Boolean(status.error));
+  text.readOnly = state !== 'idle';
+  errorBox.textContent = status.error || '';
+  root.classList.toggle('waiting', status.waiting > 0);
+  if ('version' in status && status.version !== historyVersion) loadHistory(status.version);
+  arc.style.strokeDasharray = `${(status.progress || 0) * RING} ${RING}`;
+  if (state === 'idle' && root.classList.contains('controls')) showControls(false);
+  if ('position' in status) {                // missing when the server did not answer
+    audio = status;
+    // Changed in place: macOS drops a click if the label is replaced while the button is down.
+    speedButton.firstChild.data = `${audio.speed}×`;
+    if (!position.matches(':active')) {      // leave the knob alone while it is dragged
+      position.max = audio.duration;
+      position.value = audio.position;
+      paintTrack();
+    }
+  }
+  if (changed) grow();                       // the line is narrower while speaking
+}
+
+// ---- Controls -------------------------------------------------------------
+function run() {
+  const value = text.value.trim();
+  if (!value) return text.focus();
+  request('/speak', {text: value, from: 'You'});
+}
+
+function playPause() {
+  request(state === 'paused' ? '/resume' : '/pause', {});
+}
+
+// ---- Playback controls ----------------------------------------------------
+function showControls(shown) {
+  root.classList.toggle('controls', shown);
+  tune.setAttribute('aria-pressed', shown);
+  if (shown) return;
+  grow();                                    // the text could not be measured while hidden
+  text.focus();
+}
+
+function paintTrack() {
+  const percent = (seconds) => `${audio.duration ? seconds / audio.duration * 100 : 0}%`;
+  track.style.setProperty('--played', percent(position.value));
+  track.style.setProperty('--loaded', percent(audio.loaded));
+}
+
+// Dragging the knob only moves it, up to what has arrived; letting go plays from there.
+position.addEventListener('input', () => {
+  position.value = Math.min(position.value, audio.loaded);
+  paintTrack();
+});
+position.addEventListener('change', () => seek(Number(position.value)));
+
+function seek(seconds) { request('/seek', {seconds}); }
+
+document.getElementById('back').addEventListener('click', () => seek(audio.position - SKIP));
+document.getElementById('forward').addEventListener('click', () => seek(audio.position + SKIP));
+speedButton.addEventListener('click', () => {
+  request('/speed', {speed: SPEEDS[(SPEEDS.indexOf(audio.speed) + 1) % SPEEDS.length]});
+});
+tune.addEventListener('click', () => showControls(!root.classList.contains('controls')));
+
+// ---- History --------------------------------------------------------------
+function element(tag, className, content) {
+  const made = document.createElement(tag);
+  made.className = className;
+  if (content) made.textContent = content;       // as plain text: a message may hold anything
+  return made;
+}
+
+// A message without its [emotion] tags, which are for the voice and not for reading.
+const plain = (text) => text.replace(/\[[^\]\n]{1,40}\]\s*/g, '').trim() || text;
+
+function when(message) {
+  if (message.state === 'waiting') return 'waiting';
+  const time = new Date(message.time);
+  if (isNaN(time)) return '';
+  const clock = time.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  if (time.toDateString() === new Date().toDateString()) return clock;
+  return `${time.toLocaleDateString([], {month: 'short', day: 'numeric'})}, ${clock}`;
+}
+
+// One row per message, in the order they came; the ones that wait go under "Up next".
+function rows(messages) {
+  if (!messages.length) return [element('div', 'nothing', 'No messages yet')];
+  const row = (message) => {
+    const made = element('button', `message ${message.state}`);
+    const words = element('span', 'words');
+    words.append(element('span', 'said', plain(message.text)),
+                 element('span', 'from', `${message.from} \u00B7 ${message.error || when(message)}`));
+    made.append(element('span', 'mark'), words);
+    made.title = plain(message.text);
+    made.addEventListener('click', () => request('/play', {id: message.id}));
+    return made;
+  };
+  const next = messages.filter((message) => message.state === 'waiting');
+  const list = messages.filter((message) => message.state !== 'waiting').map(row);
+  if (next.length) list.push(element('div', 'next-label', 'Up next'), ...next.map(row));
+  return list;
+}
+
+async function loadHistory(version) {
+  historyVersion = version;
+  const answer = await call('/history');
+  if (!answer.messages) return historyVersion = -1;      // no answer: ask again with the next status
+  const atEnd = historyBox.scrollHeight - historyBox.scrollTop - historyBox.clientHeight < 8;
+  historyBox.replaceChildren(...rows(answer.messages));
+  if (atEnd) historyBox.scrollTop = historyBox.scrollHeight;
+}
+
+function showHistory(shown) {
+  root.classList.toggle('history', shown);
+  historyButton.setAttribute('aria-expanded', shown);
+  if (shown) historyBox.scrollTop = historyBox.scrollHeight;   // the newest messages are at the end
+}
+historyButton.addEventListener('click', () => showHistory(!root.classList.contains('history')));
+
+// ---- Text -----------------------------------------------------------------
+// Empties the box through the editor, so Command+Z brings the text back.
+function clearText() {
+  text.focus();
+  text.select();
+  document.execCommand('delete');
+  grow();
+}
+
+function fold() {
+  showHistory(false);
+  root.classList.add('folded');
+}
+
+function unfold() {
+  root.classList.remove('folded');
+  grow();                                    // the text could not be measured while hidden
+  text.focus();
+}
+
+// Python calls this for the global hotkey and reads which way it went.
+function toggle() {
+  root.classList.contains('folded') ? unfold() : fold();
+  return root.classList.contains('folded') ? 'hidden' : 'shown';
+}
+
+// A drag on the orb moves the window, so only a still click counts as a press.
+let pressedAt = null;
+let dragged = false;
+orb.addEventListener('mousedown', (event) => {
+  pressedAt = [event.screenX, event.screenY];
+  dragged = false;
+});
+window.addEventListener('mouseup', (event) => {
+  if (!pressedAt) return;
+  dragged = Math.hypot(event.screenX - pressedAt[0], event.screenY - pressedAt[1]) > 4;
+  pressedAt = null;
+  if (dragged) settle();
+});
+// Line open:  a click runs, pauses or resumes; with nothing to say, it folds the line.
+// Folded:     a click opens the line when idle, and pauses or resumes otherwise;
+//             a double click always opens the line.
+let undoClick;           // the request that takes back what the last click on the orb did
+orb.addEventListener('click', (event) => {
+  if (dragged || event.detail > 1) return;   // a drag, or the second click of a double click
+  const folded = root.classList.contains('folded');
+  undoClick = null;
+  if (state === 'idle' && folded) return unfold();
+  if (state === 'idle') return text.value.trim() ? run() : fold();
+  undoClick = state === 'paused' ? '/pause' : '/resume';
+  playPause();           // at once, without waiting to see whether a second click follows
+});
+// The first click of a double click on the folded orb has already paused or
+// resumed: take that back, then open the line.
+orb.addEventListener('dblclick', () => {
+  if (!root.classList.contains('folded')) return;
+  if (undoClick) request(undoClick, {});
+  unfold();
+});
+
+document.getElementById('stop').addEventListener('click', () => request('/stop', {}));
+document.getElementById('hide').addEventListener('click', fold);
+document.getElementById('clear').addEventListener('click', clearText);
+
+// ---- Keys -----------------------------------------------------------------
+// They work wherever the focus is: in the text, on a button, or on nothing.
+document.addEventListener('keydown', (event) => {
+  if (event.isComposing || root.classList.contains('folded')) return;
+  // Command+Enter (Control+Enter on Windows) speaks the text. Enter alone is left
+  // to the box: it adds a new line.
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();                    // a focused button must not be pressed by it
+    if (state === 'idle') run();               // while a text plays, the orb is the control
+  }
+  // Escape steps back once per press: it closes the history, then the playback
+  // controls, then it empties the box, then it folds the line.
+  if (event.key !== 'Escape') return;
+  if (root.classList.contains('history')) showHistory(false);
+  else if (root.classList.contains('controls')) showControls(false);
+  else if (text.value && state === 'idle') clearText();
+  else fold();
+});
+
+// A click on a button leaves the focus where it was, as on macOS, so typing goes
+// on in the text box. Windows would move the focus to the button.
+document.addEventListener('mousedown', (event) => {
+  if (event.target.closest('button')) event.preventDefault();
+});
+
+// ---- Size -----------------------------------------------------------------
+// The box is as tall as its text, up to the maximum. After a drag it keeps the
+// height that was set, even one line for a long text, which then scrolls.
+function grow() {
+  text.style.height = '0';
+  const rows = Math.ceil(text.scrollHeight / ROW);
+  text.style.height = `${(setRows || Math.min(rows, AUTO_ROWS)) * ROW}px`;
+}
+text.addEventListener('input', grow);
+
+// Typing means speaking soon: the server opens its connection to Gemini now,
+// so the text does not wait for that when it is sent.
+let warmedAt = 0;
+function warm() {
+  if (Date.now() - warmedAt < WARM_EVERY_MS) return;
+  warmedAt = Date.now();
+  call('/warm', {});
+}
+text.addEventListener('focus', warm);
+text.addEventListener('input', warm);
+
+const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+
+// Dragging a handle changes the width, the height, or both. The line grows
+// up and away from the orb, which stays where it is.
+function resizeBy(handle, {wide, tall}) {
+  handle.addEventListener('mousedown', (event) => event.preventDefault());   // no text selection
+  handle.addEventListener('pointerdown', (down) => {
+    handle.setPointerCapture(down.pointerId);
+    const startWidth = width;
+    const startRows = Math.round(text.offsetHeight / ROW);
+    const outward = side === 'right' ? -1 : 1;   // the screen direction away from the orb
+    handle.onpointermove = (move) => {
+      if (wide) {
+        width = clamp(startWidth + outward * (move.screenX - down.screenX), MIN_WIDTH, MAX_WIDTH);
+        root.style.setProperty('--width', `${width}px`);
+      }
+      if (tall) {
+        const pulled = Math.round((down.screenY - move.screenY) / ROW);
+        if (pulled || setRows) setRows = clamp(startRows + pulled, 1, DRAG_ROWS);   // a still press sets nothing
+      }
+      grow();                                    // a new width re-wraps the text
+    };
+    handle.onpointerup = () => { handle.onpointermove = handle.onpointerup = null; };
+  });
+  // A double click gives the height back to the text.
+  if (tall) handle.addEventListener('dblclick', () => { setRows = 0; grow(); });
+}
+resizeBy(document.getElementById('pull-top'), {tall: true});
+resizeBy(document.getElementById('pull-side'), {wide: true});
+resizeBy(document.getElementById('pull-corner'), {wide: true, tall: true});
+
+// Keep the window exactly as big as the widget. The orb's corner stays where it is.
+window.addEventListener('pywebviewready', () => {
+  new ResizeObserver(() => pywebview.api.fit(root.offsetWidth, root.offsetHeight, side)).observe(root);
+});
+
+// ---- Side -----------------------------------------------------------------
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Resolves when the window has caught up with the widget's size. It gives up
+// after half a second, so a lost resize can never leave the line hidden.
+function fitted() {
+  const deadline = performance.now() + 500;
+  return new Promise((done) => {
+    const check = () => {
+      if (window.innerWidth === root.offsetWidth || performance.now() > deadline) return done();
+      requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+}
+
+// After the orb was dragged: if it changed halves of the screen, move the line
+// to its other side. The orb itself never moves on the screen.
+async function settle() {
+  if (flipping) return;
+  const next = await pywebview.api.orb_half(side);
+  if (next === side) return;
+  if (root.classList.contains('folded')) {     // only the orb is showing: nothing to animate
+    side = root.dataset.side = next;
+    return;
+  }
+  flipping = true;
+  root.classList.add('tucking');               // the line shrinks into the orb
+  await sleep(FLIP_MS);
+  root.classList.add('tucked');                // the window shrinks to the orb
+  await fitted();
+  side = root.dataset.side = next;
+  root.classList.remove('tucked');             // the window grows on the other side
+  await fitted();
+  grow();
+  root.classList.remove('tucking');            // the line grows out of the orb
+  flipping = false;
+}
+
+request('/status');
+</script>
+</body>
+</html>

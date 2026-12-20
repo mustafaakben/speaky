@@ -1,0 +1,8 @@
+# Speaky desktop app dependencies (macOS and Windows)
+google-genai      # Gemini text-to-speech
+httpx             # used by google-genai; distinguishes network errors
+numpy             # time-stretching (speed control without pitch shift)
+sounddevice       # low-latency audio streaming, pause, and stop
+soundfile         # saves spoken history as MP3 and reads it back
+pywebview         # lightweight frameless floating orb window
+quickmachotkey; sys_platform == "darwin"   # global hotkeys on macOS
